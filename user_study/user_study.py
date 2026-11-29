@@ -161,6 +161,17 @@ class RouteMatcher:
 # MAIN USER STUDY CONTROLLER
 # ==============================================================================
 
+def send_gauge_command(cmd: str, host: str = '127.0.0.1', port: int = 64257, repeats: int = 2):
+    """Sends a lightweight UDP control command ('SHOW' / 'HIDE') to studyGaugeToggle.lua."""
+    payload = cmd.strip().upper().encode('ascii')
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as ctrl_sock:
+            for _ in range(repeats):
+                ctrl_sock.sendto(payload, (host, port))
+    except Exception:
+        pass
+
+
 def run_study(
     participant_id: str,
     target_speed_kmh: float = 80.0,
@@ -172,7 +183,8 @@ def run_study(
     record_video: bool = False,
     monitor_index: int = 2,
     finish_dist_threshold_km: float = 19.995,
-    countdown_sec: int = 5
+    countdown_sec: int = 5,
+    auto_hide_gauges: bool = True
 ):
     """
     Executes the participant testing session:
@@ -223,10 +235,14 @@ def run_study(
         # Prompt experimenter / participant
         print("--- EXPERIMENT PREPARATION ---")
         print("1. Familiarization Phase: Let the participant drive the Bruckell Bastion for a few")
-        print("   minutes in a practice location with gauges ON (press 'G' to toggle gauges ON/OFF)")
+        print("   minutes in a practice location with gauges ON (press 'G' to toggle manually)")
         print("   to get used to the controls and calibrate what 80 km/h looks and feels like.")
         print("2. In BeamNG: Load Tokyo Expressway C1 with the Bruckell Bastion at the start line.")
-        print("3. Press 'G' to ensure Speedometer & RPM needles + digital speed are HIDDEN.")
+        if auto_hide_gauges:
+            print("3. Auto-Hide Active: Gauges will stay ON during Pre-Test (0.00-0.77 km) to anchor")
+            print("   at 80 km/h, then automatically HIDE when entering the first test zone.")
+        else:
+            print("3. Manual Gauge Mode: Press 'G' to hide Speedometer & RPM needles before starting.")
         print("4. Ensure the camera is in Driver Cockpit POV at a normal driving angle.")
         print(f"\nWaiting for vehicle telemetry from BeamNG on port {telemetry_port}...")
 
@@ -240,6 +256,11 @@ def run_study(
                     print(f"\n[BeamNG] Vehicle connected! Live 10Hz telemetry received from {addr[0]}.")
             except socket.timeout:
                 pass
+
+        # Ensure gauges are visible during Pre-Test (0.00-0.77 km) when auto-hide is enabled
+        if auto_hide_gauges:
+            send_gauge_command("SHOW", repeats=3)
+            print("[Gauges] Pre-Test anchor active: Speedometer & RPM gauges ON (auto-hide at 0.77 km).")
 
         # Start Video Recorder if requested
         if record_video:
@@ -275,6 +296,7 @@ def run_study(
         max_dist_reached = 0.0
         points_logged = 0
         finish_triggered = False
+        gauges_hidden_triggered = False
 
         # Drain any stale packets before starting telemetry loop
         sock.settimeout(0.01)
@@ -309,6 +331,13 @@ def run_study(
             dist_km = round(float(matched['Distance_km']), 4)
             env_zone = str(matched['environment_zone'])
             max_dist_reached = max(max_dist_reached, dist_km)
+
+            # Automatic gauge shutoff right when exiting Pre-Test (~0.77 km)
+            if auto_hide_gauges and not gauges_hidden_triggered:
+                if int(matched.get('is_pre_test', 0)) == 0 and dist_km >= 0.50:
+                    send_gauge_command("HIDE", repeats=3)
+                    gauges_hidden_triggered = True
+                    print(f"\n[Gauges] Exited Pre-Test at {dist_km:.2f} km ({env_zone}) -> Speedometer & RPM gauges automatically HIDDEN.")
 
             # Determine Target Speed
             if target_profile and env_zone in target_profile:
@@ -361,6 +390,9 @@ def run_study(
                 print("\n\n" + "*"*70)
                 print(f"  >>> FINISH LINE REACHED AT {completed_dist:.2f} KM! STUDY COMPLETED <<<")
                 print("*"*70)
+                if auto_hide_gauges:
+                    send_gauge_command("SHOW", repeats=3)
+                    print("[Gauges] Study complete -> Speedometer & RPM gauges restored.")
                 try:
                     import winsound
                     winsound.Beep(1200, 600)
@@ -487,6 +519,11 @@ def main():
         default=5,
         help="Countdown seconds before recording starts"
     )
+    parser.add_argument(
+        '--no-auto-hide',
+        action='store_true',
+        help="Disable automatic gauge shutoff at the end of Pre-Test (use manual 'G' key instead)"
+    )
 
     args = parser.parse_args()
 
@@ -521,7 +558,8 @@ def main():
         record_video=args.record_video,
         monitor_index=args.monitor,
         finish_dist_threshold_km=args.finish_dist,
-        countdown_sec=args.countdown
+        countdown_sec=args.countdown,
+        auto_hide_gauges=not args.no_auto_hide
     )
 
 

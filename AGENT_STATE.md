@@ -8,20 +8,22 @@
 
 * **Project Title:** Predictive Modeling of Speed Misperception and Mitigation Utilizing Dynamic AR Peripheral Cues
 * **Domain:** Perceptual Psychology, Human Factors, Driving Simulation, Augmented Reality (AR) in Virtual Reality (VR).
-* **Research Goal:**
-  * **Phase 1 (Active Focus):** Identify how visual road environments (tunnels, elevated bridges, rural open areas, dense urban streets) and road curvature (steering angle demand) distort human velocity perception when driving without a speedometer, quantifying the "Speed Gap" ($v_{\mathrm{actual}} - v_{\mathrm{target}}$) and motor control dynamics.
-  * **Phase 2 (Upcoming):** Design dynamic AR peripheral visual cues (e.g., optical flow vectors) projected in a VR headset to subconsciously correct the Speed Gap in real time.
+* **Research Plan (Updated):**
+  * **Phase 1 (Active Focus — Baseline Misperception Study):** Collect baseline blind-driving telemetry on the 20.0 km Tokyo C1 course across 6 road environments (tunnels, elevated bridges, rural open areas, dense urban streets) to quantify the "Speed Gap" ($v_{\mathrm{actual}} - v_{\mathrm{target}}$) and examine relationships with road environment, elevation/slope angles, throttle/brake inputs, and steering curvature.
+  * **Phase 2 (Upcoming — Constant AR Peripheral Cues & Evaluation):** Implement **constantly present** AR peripheral visual cues inside a VR headset (no ML predictive model required), re-test participants on the **exact same 20.0 km Tokyo C1 map**, and directly compare baseline vs. AR-assisted Speed Gap to evaluate improvement.
 
 ---
 
 ## 1.1 GitHub Remote Repository
 * **Remote URL:** `https://github.com/Adam-Kumar/SpeedPerception.git`
 * **Default Branch:** `main`
-* **Clone Command for Other Machines:**
-  ```bash
+* **New Machine Setup:**
+  ```powershell
   git clone https://github.com/Adam-Kumar/SpeedPerception.git
+  cd SpeedPerception
+  python install_beamng_mods.py
   ```
-* **Note on Large Media:** `route_mapping/mapping_lap_video_fixed.mp4` (2.7 GB) is excluded from git via `.gitignore` due to GitHub's 100 MB per-file upload limit. Transfer the MP4 separately (e.g. via OneDrive/USB) if visual reference playback is needed on the second machine. All code and CSV route datasets are version-controlled in the repository.
+* **Note on Large Media:** `route_mapping/mapping_lap_video_fixed.mp4` (2.7 GB) is excluded from git via `.gitignore` due to GitHub's 100 MB per-file upload limit.
 
 ---
 
@@ -29,36 +31,43 @@
 
 ```text
 Research/
-├── README.md                          # Human-facing project guide & workflow
-├── AGENT_STATE.md                     # Agent state & technical handoff document
+├── README.md                              # Human-facing project guide & workflow
+├── AGENT_STATE.md                         # Agent state & technical handoff document
+├── install_beamng_mods.py                 # 1-click installer syncing levels/, vehicles/, lua/ to BeamNG
 │
-├── levels/c1/                         # Custom BeamNG level configuration & assets for Tokyo C1
-├── lua/vehicle/protocols/             # Native 10Hz UDP telemetry protocol (userStudy.lua)
-├── vehicles/bastion/                  # Bruckell Bastion live gauge hider & keybind toggle ('G' key)
-│   ├── bastion_interior.jbeam         # Hooks studyGaugeToggle controller & study_hide_gauges electrics
-│   ├── input_actions.json             # Registers 'toggle_study_gauges' vehicle action
-│   ├── inputmaps/keyboard.json        # Binds 'G' key to toggle gauges ON/OFF in real time
+├── levels/c1/                             # Custom BeamNG level configuration & assets for Tokyo C1
+├── lua/vehicle/protocols/                 # Native 10Hz UDP telemetry protocol (userStudy.lua)
+├── vehicles/bastion/                      # Bruckell Bastion live gauge toggle ('G' key + UDP :64257)
+│   ├── bastion_interior.jbeam             # Hooks studyGaugeToggle controller & study_hide_gauges electrics
+│   ├── input_actions.json                 # Registers 'toggle_study_gauges' vehicle action
+│   ├── inputmaps/keyboard.json            # Binds 'G' key to toggle gauges ON/OFF in real time
 │   ├── lua/controller/
-│   │   └── studyGaugeToggle.lua       # Toggles 3D Speedometer & RPM needles + digital speed flag
+│   │   └── studyGaugeToggle.lua           # Toggles 3D Speedo & RPM needles + listens on UDP :64257
 │   └── gauges_screen/
-│       └── gauge_standard.js          # Dynamically hides/shows center LCD digital speed readout
+│       └── gauge_standard.js              # Dynamically hides/shows center LCD digital speed readout
 │
-├── route_mapping/                     # Track ground-truth mapping & spatial annotation
-│   ├── mapping_lap.py                 # Centerline logging & video recorder
-│   ├── mapping_lap.csv                # Raw ground-truth trajectory position log
-│   ├── mapping_lap_video_fixed.mp4    # Real-time duration reference video
-│   ├── annotate_route.py              # Distance calculation, 20.0km cutoff, & zone labeling
-│   └── annotated_route.csv            # Master spatial lookup table (4,410 points)
+├── route_mapping/                         # Track mapping, static labeled map, & elevation/slope profile
+│   ├── mapping_lap.py                     # Centerline logging & video recorder
+│   ├── mapping_lap.csv                    # Raw ground-truth trajectory position log
+│   ├── mapping_lap_video_fixed.mp4        # Real-time duration reference video (git-ignored)
+│   ├── annotate_route.py                  # Distance calc, 20 km cutoff, zone tagging, static + interactive map
+│   ├── annotated_route.csv                # Master spatial lookup table (4,410 points)
+│   ├── route_map_static.png               # High-res static 2D map with labeled sections & 2.5 km ticks
+│   ├── elevation_profile.py               # Savitzky-Golay elevation & uphill/downhill slope angle (°) mapper
+│   ├── elevation_profile.csv              # Uniform 5 m elevation & slope lookup table (4,000 points)
+│   └── elevation_slope_profile.png        # 2-panel 0–20 km elevation & slope profile (zone-shaded)
 │
-└── user_study/                        # Participant experimental testing & analysis
-    ├── user_study.py                  # Live 10Hz UDP study runner & 20.0km auto-finish logger
-    ├── analyze_participant.py         # Multi-participant & individual plotting pipeline
-    ├── results/                       # Participant 10Hz telemetry CSVs & session metadata JSONs
+├── presentation/                          # PPTX deck, Google Slides assets, & 5-minute speaker script
+│
+└── user_study/                            # Participant experimental testing & analysis
+    ├── user_study.py                      # Live 10Hz UDP runner, auto Pre-Test gauge shutoff, 20 km auto-finish
+    ├── analyze_participant.py             # Multi-participant & individual 5-plot analysis pipeline
+    ├── results/                           # Participant 10Hz telemetry CSVs & session metadata JSONs
     │   ├── participant_<ID>_data.csv
     │   └── participant_<ID>_meta.json
-    └── analysis_outputs/              # Generated visualization subfolders
-        ├── individual/                # Individual plots per participant (individual_<ID>_*.png)
-        └── averaged/                  # Spatially-averaged cohort plots (averaged_*.png)
+    └── analysis_outputs/                  # Generated visualization subfolders
+        ├── individual/                    # Individual 5-plot suites (individual_<ID>_*.png)
+        └── averaged/                      # Spatially-averaged cohort 5-plot suite (averaged_*.png)
 ```
 
 ---
@@ -66,94 +75,73 @@ Research/
 ## 3. Environment & Simulation Specs
 
 * **Host OS:** Windows (PowerShell)
-* **Python Runtime:** Python 3.11+ / 3.15
-* **Core Libraries:** `pandas`, `numpy`, `scipy` (KDTree), `matplotlib`, `mss`, `cv2`
+* **Python Runtime:** Python 3.11+
+* **Core Libraries:** `pandas`, `numpy`, `scipy` (KDTree, Savitzky-Golay filter), `matplotlib`, `mss`, `cv2`
 * **Simulator:** BeamNG.drive (v0.3x – v0.40+ Steam edition)
 * **Default Game Directory:** `C:\Program Files (x86)\Steam\steamapps\common\BeamNG.drive`
-* **Telemetry Interface:** Native 10Hz UDP stream via `lua/vehicle/protocols/userStudy.lua` listening on `127.0.0.1:64256` (11-float packet: `time, pos(3), vel(3), speed_kmh, throttle, brake, steering`)
-* **Active Track:** Tokyo Shuto Expressway C1 Loop (custom barrier configuration in `levels/c1/`)
-* **Course Cutoff Length:** Exactly 20.00 km (Start: $X=3819.65, Y=-5113.19$ | Finish: $X=-8782.59, Y=-16208.17$)
-* **Target Baseline Speed:** 80.0 km/h baseline
+* **UDP Ports:**
+  * `127.0.0.1:64256` (BeamNG → Python): 10Hz telemetry stream via `lua/vehicle/protocols/userStudy.lua` (11-float `<11f` packet: `time, pos(3), vel(3), speed_kmh, throttle, brake, steering`).
+  * `127.0.0.1:64257` (Python → BeamNG): Gauge visibility commands (`"SHOW"`, `"HIDE"`, `"TOGGLE"`) received by `vehicles/bastion/lua/controller/studyGaugeToggle.lua`.
+* **Active Track:** Tokyo Shuto Expressway C1 Loop (20.00 km; Start: $X=3819.65, Y=-5113.19$ | Finish: $X=-8782.59, Y=-16208.17$; Vertical relief: `96.6 m`; Slopes: `-3.93°` to `+2.89°`).
+* **Standardized Vehicle:** Bruckell Bastion (`bastion`).
+* **Target Baseline Speed:** 80.0 km/h baseline.
 
 ---
 
 ## 4. Data Contracts & Schemas
 
 ### A. Master Spatial Reference: `route_mapping/annotated_route.csv` (4,410 rows)
-Pre-loaded into a 2D `scipy.spatial.KDTree` by `user_study.py` for sub-millisecond route snapping:
-* `Timestamp` — Elapsed seconds from mapping lap (0.02s to 440.90s)
-* `X`, `Y`, `Z` — Ground-truth centerline Cartesian coordinates
-* `Distance_km` — Cumulative centerline 3D/2D distance (0.0000 km to 19.9985 km)
-* `is_pre_test`, `is_urban_expressway`, `in_tunnel`, `is_rural_expressway`, `is_bridge`, `is_urban_road` — Binary flags
-* `environment_zone` — String categorical label:
-  * `Pre-Test` (0–25s, 0.00–0.77 km)
-  * `Urban Expressway` (25–40s, 82–93s, 145–190s, 282–320s)
-  * `Tunnel` (40–82s, 93–145s, 1.57–3.70 km, 4.16–6.25 km)
-  * `Rural Expressway` (190–255s, 8.70–12.28 km)
-  * `Bridge` (255–282s, 320–356s, 12.28–13.76 km, 15.62–17.44 km)
-  * `Urban Road` (356s to end / 20.00 km)
+* `Timestamp`, `X`, `Y`, `Z`, `Distance_km` (0.0000 to 19.9985 km)
+* `is_pre_test`, `is_urban_expressway`, `in_tunnel`, `is_rural_expressway`, `is_bridge`, `is_urban_road`
+* `environment_zone`: `Pre-Test`, `Urban Expressway`, `Tunnel`, `Rural Expressway`, `Bridge`, `Urban Road`
 
-### B. Participant Telemetry Log: `user_study/results/participant_<ID>_data.csv`
-Sampled at a strict 10Hz synchronized loop during human driving trials:
-1. `timestamp` — Elapsed seconds
-2. `x`, `y`, `z` — Current vehicle coordinates
-3. `speed_kmh` — Velocity magnitude $\sqrt{v_x^2 + v_y^2 + v_z^2} \times 3.6$
-4. `target_speed_kmh` — Prescribed target speed (default 80.0 km/h)
-5. `speed_gap_kmh` — $v_{\mathrm{actual}} - v_{\mathrm{target}}$ (+ = over-speeding, - = under-speeding)
-6. `throttle` — Driver throttle input (0.0 to 1.0 from vehicle `electrics` sensor)
-7. `brake` — Driver brake input (0.0 to 1.0)
-8. `steering` — Driver steering wheel angle in degrees (from vehicle `electrics` sensor)
-9. `Distance_km` — Centerline course position snapped via KDTree
-10. `environment_zone` — Active spatial zone label
-11. `is_pre_test` to `is_urban_road` — One-hot binary flags
+### B. Elevation & Slope Lookup Table: `route_mapping/elevation_profile.csv` (4,000 rows, uniform 5 m grid)
+* `Distance_km`, `X`, `Y`, `Elevation_raw_m`, `Elevation_m` (100 m Savitzky-Golay smoothed), `Relative_Elevation_m`, `Slope_deg` (`+` uphill / `-` downhill), `Grade_pct`, `Slope_Class` (`Uphill` / `Flat` / `Downhill`), `environment_zone`
+
+### C. Participant Telemetry Log: `user_study/results/participant_<ID>_data.csv`
+1. `timestamp`, `x`, `y`, `z`
+2. `speed_kmh` ($\sqrt{v_x^2 + v_y^2 + v_z^2} \times 3.6$), `target_speed_kmh`, `speed_gap_kmh`
+3. `throttle` (0.0–1.0), `brake` (0.0–1.0), `steering` (degrees)
+4. `Distance_km`, `environment_zone`, and 6 one-hot binary zone flags
 
 ---
 
 ## 5. Completed Milestones
 
-- [x] **Centerline Mapping Lap:** Recorded 10Hz trajectory along Tokyo C1 centerline (`route_mapping/mapping_lap.py` -> `mapping_lap.csv`).
-- [x] **Video Calibration:** Synchronized video capture for visual confirmation (`route_mapping/mapping_lap_video_fixed.mp4`).
-- [x] **Spatial Annotation & Cutoff:** Computed cumulative distance, clipped course at exactly 20.0 km, tagged 6 environmental zones (`route_mapping/annotate_route.py` -> `annotated_route.csv`).
-- [x] **Participant Testing Runner (`user_study/user_study.py`):**
-  - Connects to BeamNG vehicle via native 10Hz UDP telemetry protocol (`userStudy.lua` on `127.0.0.1:64256`).
-  - Auto-resolves route lookup path (`route_mapping/annotated_route.csv`).
-  - Saves all session telemetry directly into `user_study/results/`.
-  - Tightened finish proximity detection radius to 8.0m and threshold to 19.995 km, clamping completed lap distance to 20.00 km.
-  - Removed obsolete HUD-hiding prompts/code (`Alt+U` does not hide 3D cockpit gauges).
-  - Supports optional screen recording (`--record-video`).
-- [x] **Multi-Participant & Individual Analysis Pipeline (`user_study/analyze_participant.py`):**
-  - Automatically discovers all participant logs in `user_study/results/`.
-  - Generates 4 focused visual figures for each individual participant in `user_study/analysis_outputs/individual/` (`individual_<ID>_*.png`) and spatially-averaged cohort figures in `user_study/analysis_outputs/averaged/` (`averaged_*.png`):
-    1. `longitudinal_speed_profile.png` (scaled dynamically to top speed recorded, with zone shading)
-    2. `longitudinal_throttle_profile.png` (dedicated 20.0 km throttle % profile with zone shading)
-    3. `longitudinal_steering_profile.png` (dedicated 20.0 km steering angle ° profile with 0° reference line and zone shading)
-    4. `speed_gap_by_zone_boxplot.png` (speed gap box plot with dynamic Y limits)
-- [x] **Standardized Study Vehicle & Live In-Cabin Gauge Toggle (`vehicles/bastion/`):**
-  - Standardized study vehicle: **Bruckell Bastion** (`bastion`).
-  - Preparation & Familiarization Phase documented: participants first drive for a few minutes in a separate practice location with gauges toggled **ON** (**`G`** key) to acclimate to vehicle controls and calibrate their visual perception of **80 km/h**, before toggling gauges **OFF** (**`G`** key) for the 20.0 km Tokyo C1 test session.
-  - Deployed VFS overrides into `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\vehicles\bastion\` and version-controlled in `vehicles/bastion/`:
-    - `lua/controller/studyGaugeToggle.lua`: Custom auxiliary vehicle controller that toggles `prop.hidden` on both `bastion_speedometer_needle` and `bastion_tachometer_needle` in `v.data.props` and sets `electrics.values.study_hide_gauges` (1 = hidden, 0 = visible) in real time without vehicle reload.
-    - `input_actions.json` & `inputmaps/keyboard.json`: Binds the **`G`** key to `toggle_study_gauges`.
-    - `bastion_interior.jbeam`: Loads `studyGaugeToggle`, exposes `study_hide_gauges` to the HTML gauge cluster, and enables `toggle_study_gauges`.
-    - `gauges_screen/gauge_standard.js`: Dynamically hides/shows `#speedometer` (`speedoDisplay.rootspeedo`) and `speedometerText` in sync with `data.electrics.study_hide_gauges`.
+- [x] **Centerline Mapping & Annotation (`route_mapping/`):**
+  - Recorded 10Hz trajectory (`mapping_lap.csv`) & synchronized reference video.
+  - Annotated 6 zones clipped at 20.0 km (`annotated_route.csv`).
+  - Added static labeled 2D course map export (`route_map_static.png`) in `annotate_route.py` (with `--no-show` flag for headless export alongside the interactive map).
+  - Created `elevation_profile.py` generating `elevation_profile.csv` and the 2-panel `elevation_slope_profile.png` visualizing relative elevation and uphill/downhill slope angles (`°`) in the same 0–20 km zone-shaded format as the speed profile.
+- [x] **Standardized Vehicle & Automatic Pre-Test Gauge Shutoff (`vehicles/bastion/` + `user_study/user_study.py`):**
+  - Standardized study vehicle: **Bruckell Bastion** (`bastion`), synced via `install_beamng_mods.py`.
+  - `studyGaugeToggle.lua` defaults to gauges **ON** on spawn, supports manual **`G`** key toggle at any time, and listens on UDP `127.0.0.1:64257` for silent `"SHOW"` / `"HIDE"` commands.
+  - `user_study.py` keeps gauges **ON** during `Pre-Test` (`0.00 – 0.77 km`) to anchor every participant at `80.0 km/h`, automatically sends `"HIDE"` upon exiting `Pre-Test` (`is_pre_test == 0` and `Distance_km >= 0.50`), and restores gauges (`"SHOW"`) at the `20.0 km` finish line (`--no-auto-hide` flag available for manual control).
+- [x] **Multi-Participant & Individual 5-Plot Analysis Pipeline (`user_study/analyze_participant.py`):**
+  - Generates 5 figures per individual participant (`analysis_outputs/individual/`) and 5 spatially-averaged cohort figures (`analysis_outputs/averaged/`):
+    1. `longitudinal_speed_profile.png`
+    2. `longitudinal_throttle_profile.png`
+    3. `longitudinal_brake_profile.png` (new — shows braking % with red area highlight + `% Brk` summary column)
+    4. `longitudinal_steering_profile.png`
+    5. `speed_gap_by_zone_boxplot.png`
+- [x] **Presentation Materials (`presentation/`):**
+  - Updated 12-slide Ritsumeikan Google Slides deck (`1qwRNDPHPfH5-jFe2WOtuV5YQt5orJaKMTFuhKdNiD6k`) and 5-minute speaker script (`gslides_speaker_script_5min.md`).
 
 ---
 
 ## 6. Immediate Next Tasks
 
-1. **Conduct Experimental Participant Sessions:**
-   - Spawn the **Bruckell Bastion** on the Tokyo C1 loop in Driver Cockpit POV.
-   - Run: `python user_study/user_study.py --participant-id <PID> --target-speed 80.0`
-   - Telemetry automatically archives into `user_study/results/`.
-2. **Analyze Participant Results:**
-   - Run: `python user_study/analyze_participant.py`
-   - Updates individual plots in `user_study/analysis_outputs/individual/` and cohort-averaged plots in `user_study/analysis_outputs/averaged/`.
+1. **Conduct Baseline User Study Sessions:**
+   - Run participants on Tokyo C1 (`python user_study/user_study.py --participant-id <PID> --target-speed 80.0`).
+   - Run `python user_study/analyze_participant.py` to update all 5 individual and averaged plots, and compare against `route_mapping/elevation_slope_profile.png`.
+2. **Phase 2 — Implement Constantly Present AR Peripheral Cues in VR:**
+   - Add always-on peripheral visual cues in VR and re-test participants on the same 20.0 km Tokyo C1 map to measure Speed Gap improvement vs. baseline.
 
 ---
 
 ## 7. Critical Technical Rules for AI Agents
 
-* **Keep KDTree 2D:** Querying 2D $(X, Y)$ is sufficient because Tokyo C1 course centerline points have no self-overlaps within 30 meters.
+* **Keep KDTree 2D:** Querying 2D $(X, Y)$ is sufficient because Tokyo C1 centerline points have no self-overlaps within 30 meters.
 * **Velocity Calculation:** Always compute magnitude $\sqrt{v_x^2 + v_y^2 + v_z^2} \times 3.6$ for true scalar speed in km/h.
 * **Master Zone Color Palette:** Maintain strict palette consistency across all visual tools:
   * `Pre-Test`: `#6c757d` (dimgray)
@@ -162,7 +150,3 @@ Sampled at a strict 10Hz synchronized loop during human driving trials:
   * `Rural Expressway`: `#2ed573` (limegreen)
   * `Bridge`: `#e056fd` (magenta)
   * `Urban Road`: `#f1c40f` (gold)
-
-### Edited Level Configuration (`levels/c1/`)
-* **Purpose:** Custom BeamNG mission group data, triggers, lighting, decals, and barriers for the Tokyo C1 track.
-* **Deployment on New Machine:** Copy `levels/c1/` into `%LOCALAPPDATA%\BeamNG\BeamNG.drive\current\levels\c1\` to replicate course triggers and visual conditions.

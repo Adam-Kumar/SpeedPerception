@@ -9,12 +9,14 @@ Capabilities:
 2. Generates Individual Participant Visualizations in 'user_study/analysis_outputs/individual/':
    - individual_<ID>_longitudinal_speed_profile.png
    - individual_<ID>_longitudinal_throttle_profile.png
+   - individual_<ID>_longitudinal_brake_profile.png
    - individual_<ID>_longitudinal_steering_profile.png
    - individual_<ID>_speed_gap_by_zone_boxplot.png
 3. Computes Spatially-Aligned Multi-Participant Averages along the 20.0 km route and generates
    Averaged Cohort Visualizations in 'user_study/analysis_outputs/averaged/':
    - averaged_longitudinal_speed_profile.png
    - averaged_longitudinal_throttle_profile.png
+   - averaged_longitudinal_brake_profile.png
    - averaged_longitudinal_steering_profile.png
    - averaged_speed_gap_by_zone_boxplot.png
 """
@@ -73,6 +75,7 @@ def compute_zone_metrics(df: pd.DataFrame, participant_id: str = "Unknown") -> p
         target = np.asarray(group['target_speed_kmh'], dtype=float)
         gap = np.asarray(group['speed_gap_kmh'], dtype=float)
         steering = np.asarray(group['steering'], dtype=float) if 'steering' in group.columns else np.zeros_like(speed)
+        brake = np.asarray(group['brake'], dtype=float) if 'brake' in group.columns else np.zeros_like(speed)
 
         mean_gap = float(np.mean(gap))
         std_gap = float(np.std(gap))
@@ -81,6 +84,7 @@ def compute_zone_metrics(df: pd.DataFrame, participant_id: str = "Unknown") -> p
         mean_speed = float(np.mean(speed))
         mean_target = float(np.mean(target))
         mean_abs_steer = float(np.mean(np.abs(steering)))
+        pct_braking = float(np.mean(brake > 0.05) * 100.0)
 
         under_pct = float(np.mean(gap < -5.0) * 100.0)
         over_pct = float(np.mean(gap > 5.0) * 100.0)
@@ -103,6 +107,7 @@ def compute_zone_metrics(df: pd.DataFrame, participant_id: str = "Unknown") -> p
             'speed_gap_std': std_gap,
             'rmse_kmh': rmse,
             'mean_abs_steering_deg': mean_abs_steer,
+            'pct_braking': pct_braking,
             'pct_underspeed_5kmh': under_pct,
             'pct_ontarget_5kmh': ontarget_pct,
             'pct_overspeed_5kmh': over_pct,
@@ -133,15 +138,20 @@ def build_spatially_averaged_dataframe(all_dfs: list) -> pd.DataFrame:
     interp_speeds = []
     interp_targets = []
     interp_throttles = []
+    interp_brakes = []
     interp_steerings = []
 
     for df in all_dfs:
         # Sort by distance and collapse duplicate distance snaps within the single run
-        df_sorted = df.sort_values('Distance_km')
+        df_copy = df.copy()
+        if 'brake' not in df_copy.columns:
+            df_copy['brake'] = 0.0
+        df_sorted = df_copy.sort_values('Distance_km')
         df_unique = df_sorted.groupby('Distance_km', as_index=False).agg({
             'speed_kmh': 'mean',
             'target_speed_kmh': 'mean',
             'throttle': 'mean',
+            'brake': 'mean',
             'steering': 'mean'
         })
 
@@ -149,6 +159,7 @@ def build_spatially_averaged_dataframe(all_dfs: list) -> pd.DataFrame:
         interp_speeds.append(np.interp(grid_dist, d_vals, np.asarray(df_unique['speed_kmh'], dtype=float)))
         interp_targets.append(np.interp(grid_dist, d_vals, np.asarray(df_unique['target_speed_kmh'], dtype=float)))
         interp_throttles.append(np.interp(grid_dist, d_vals, np.asarray(df_unique['throttle'], dtype=float)))
+        interp_brakes.append(np.interp(grid_dist, d_vals, np.asarray(df_unique['brake'], dtype=float)))
         interp_steerings.append(np.interp(grid_dist, d_vals, np.asarray(df_unique['steering'], dtype=float)))
 
     # Map each grid distance to its environmental zone using the densest participant dataframe
@@ -161,6 +172,7 @@ def build_spatially_averaged_dataframe(all_dfs: list) -> pd.DataFrame:
     mean_speed = np.mean(interp_speeds, axis=0)
     mean_target = np.mean(interp_targets, axis=0)
     mean_throttle = np.mean(interp_throttles, axis=0)
+    mean_brake = np.mean(interp_brakes, axis=0)
     mean_steering = np.mean(interp_steerings, axis=0)
 
     avg_df = pd.DataFrame({
@@ -169,6 +181,7 @@ def build_spatially_averaged_dataframe(all_dfs: list) -> pd.DataFrame:
         'target_speed_kmh': mean_target,
         'speed_gap_kmh': mean_speed - mean_target,
         'throttle': mean_throttle,
+        'brake': mean_brake,
         'steering': mean_steering,
         'environment_zone': grid_zones
     })
@@ -179,7 +192,7 @@ def print_summary_table(summary_df: pd.DataFrame):
     """Prints a structured ASCII summary table to terminal."""
     header = (
         f"{'Zone':<18} | {'Samples':<7} | {'Mean v':<7} | {'Tgt v':<6} | "
-        f"{'Speed Gap':<15} | {'RMSE':<6} | {'|Steer|':<7} | {'% Under':<8} | {'% Over':<8} | {'Bias Classification':<18}"
+        f"{'Speed Gap':<15} | {'RMSE':<6} | {'|Steer|':<7} | {'% Brk':<6} | {'% Under':<8} | {'% Over':<8} | {'Bias Classification':<18}"
     )
     divider = "-" * len(header)
     print("\n" + divider)
@@ -191,7 +204,7 @@ def print_summary_table(summary_df: pd.DataFrame):
         print(
             f"{row['zone']:<18} | {row['samples']:<7} | {row['actual_speed_mean']:<7.1f} | "
             f"{row['target_speed_mean']:<6.0f} | {gap_str:<15} | {row['rmse_kmh']:<6.1f} | "
-            f"{row['mean_abs_steering_deg']:<6.1f}° | {row['pct_underspeed_5kmh']:<7.1f}% | {row['pct_overspeed_5kmh']:<7.1f}% | "
+            f"{row['mean_abs_steering_deg']:<6.1f}° | {row['pct_braking']:<5.1f}% | {row['pct_underspeed_5kmh']:<7.1f}% | {row['pct_overspeed_5kmh']:<7.1f}% | "
             f"{row['dominant_bias']:<18}"
         )
     print(divider + "\n")
@@ -368,6 +381,47 @@ def plot_longitudinal_throttle_profile(
     print(f"[Plot Saved] Longitudinal Throttle Profile -> {output_path}")
 
 
+def plot_longitudinal_brake_profile(
+    df: pd.DataFrame,
+    output_path: str,
+    title_suffix: str = ""
+):
+    """
+    Figure 4: Longitudinal Brake Input Profile across 20.0 km.
+    Shows driver brake pedal application (0-100%) across environmental zones.
+    """
+    plt.style.use('dark_background')
+    fig, ax = plt.subplots(figsize=(15, 5), dpi=300)
+
+    df_sorted = df.sort_values('Distance_km').reset_index(drop=True)
+    dist = np.asarray(df_sorted['Distance_km'], dtype=float)
+    brk = np.asarray(df_sorted['brake'], dtype=float) if 'brake' in df_sorted.columns else np.zeros_like(dist)
+
+    legend_patches = _shade_environmental_zones(ax, dist, df_sorted['environment_zone'])
+
+    # Brake trace with subtle red area highlight so braking events stand out clearly
+    brk_pct = brk * 100.0
+    ax.plot(dist, brk_pct, color='#ff4757', linewidth=1.3, label='Brake (%)')
+    ax.fill_between(dist, 0, brk_pct, color='#ff4757', alpha=0.25)
+
+    ax.set_ylabel("Brake (%)", fontsize=12, fontweight='bold')
+    ax.set_xlabel("Course Distance (km)", fontsize=12, fontweight='bold')
+    ax.set_ylim(0, 105)
+    ax.set_xlim(0, max(20.0, float(dist.max())))
+    ax.set_title(f"20.0 km Longitudinal Brake Profile {title_suffix}", fontsize=14, fontweight='bold', pad=12)
+    ax.grid(True, linestyle='--', alpha=0.25)
+
+    handles, labels = ax.get_legend_handles_labels()
+    handles += list(legend_patches.values())
+    labels += list(legend_patches.keys())
+    ax.legend(handles=handles, labels=labels, loc='upper right', ncol=3, framealpha=0.85, fontsize=9)
+
+    plt.tight_layout()
+    fig.savefig(output_path, dpi=300)
+    plt.close(fig)
+    print(f"[Plot Saved] Longitudinal Brake Profile -> {output_path}")
+
+
 def plot_longitudinal_steering_profile(
     df: pd.DataFrame,
     output_path: str,
@@ -415,17 +469,19 @@ def plot_longitudinal_steering_profile(
     print(f"[Plot Saved] Longitudinal Steering Profile -> {output_path}")
 
 
-def generate_four_plots(df_longitudinal: pd.DataFrame, df_boxplot: pd.DataFrame, target_folder: str, prefix: str, title_suffix: str):
-    """Generates the complete 4-plot visualization suite with clear filename prefixes."""
+def generate_all_plots(df_longitudinal: pd.DataFrame, df_boxplot: pd.DataFrame, target_folder: str, prefix: str, title_suffix: str):
+    """Generates the complete 5-plot visualization suite with clear filename prefixes."""
     os.makedirs(target_folder, exist_ok=True)
 
     speed_file = os.path.join(target_folder, f"{prefix}_longitudinal_speed_profile.png")
     throttle_file = os.path.join(target_folder, f"{prefix}_longitudinal_throttle_profile.png")
+    brake_file = os.path.join(target_folder, f"{prefix}_longitudinal_brake_profile.png")
     steering_file = os.path.join(target_folder, f"{prefix}_longitudinal_steering_profile.png")
     boxplot_file = os.path.join(target_folder, f"{prefix}_speed_gap_by_zone_boxplot.png")
 
     plot_longitudinal_speed_profile(df_longitudinal, speed_file, title_suffix=title_suffix)
     plot_longitudinal_throttle_profile(df_longitudinal, throttle_file, title_suffix=title_suffix)
+    plot_longitudinal_brake_profile(df_longitudinal, brake_file, title_suffix=title_suffix)
     plot_longitudinal_steering_profile(df_longitudinal, steering_file, title_suffix=title_suffix)
     plot_speed_gap_boxplot(df_boxplot, boxplot_file, title_suffix=title_suffix)
 
@@ -475,9 +531,9 @@ def run_analysis_pipeline(
         print("=" * 80)
         print_summary_table(indiv_summary)
 
-        # Render 4 individual plots
+        # Render 5 individual plots
         print(f"[Pipeline] Rendering individual plots for Participant '{pid}'...")
-        generate_four_plots(
+        generate_all_plots(
             df_longitudinal=df,
             df_boxplot=df,
             target_folder=individual_dir,
@@ -498,7 +554,7 @@ def run_analysis_pipeline(
     averaged_longitudinal_df = build_spatially_averaged_dataframe(all_dfs)
 
     print("[Pipeline] Rendering averaged cohort plots...")
-    generate_four_plots(
+    generate_all_plots(
         df_longitudinal=averaged_longitudinal_df,
         df_boxplot=combined_df,
         target_folder=averaged_dir,

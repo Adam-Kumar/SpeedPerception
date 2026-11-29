@@ -1,0 +1,10 @@
+{
+    "participant_id": "testing",
+    "session_time": "2026-11-30 02:27:20",
+    "target_speed_kmh": 80.0,
+    "target_profile": null,
+    "points_logged": 10805,
+    "course_distance_logged_km": 20.0,
+    "data_file": "c:\\Users\\xadam\\OneDrive\\Documents\\Research\\user_study\\results\\participant_testing_data.csv",
+    "video_file": null
+}
