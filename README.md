@@ -102,11 +102,12 @@ python route_mapping/elevation_profile.py
    ```powershell
    cd user_study
 
-   # Basic run (prompts for Participant ID; gauges auto-hide right at Pre-Test exit ~0.77 km):
+   # Basic run (prompts for Participant ID; defaults to --condition baseline; auto-hides gauges at ~0.77 km):
    python user_study.py
 
-   # Explicit run:
-   python user_study.py --participant-id P01 --target-speed 80.0
+   # Explicit run for Baseline vs. Phase 2 AR condition (prevents overwriting existing files):
+   python user_study.py --participant-id P01 --condition baseline --target-speed 80.0
+   python user_study.py --participant-id P01 --condition ar --target-speed 80.0
 
    # Optional: Disable automatic Pre-Test gauge shutoff (manual 'G' key control):
    python user_study.py --participant-id P01 --no-auto-hide
@@ -115,10 +116,11 @@ python route_mapping/elevation_profile.py
    python user_study.py --participant-id P01 --record-video --monitor 2
    ```
 4. The script automatically:
+   * Checks for existing output files and prompts before overwriting (or auto-renames with timestamp).
    * Connects to the vehicle's native 10Hz UDP telemetry stream (`:64256`).
-   * Keeps gauges **ON** during `Pre-Test` (`0.00 – 0.77 km`), then sends UDP `"HIDE"` (`:64257`) right upon entering `Urban Expressway` (`0.77 km`) to silently hide the speedometer needle, RPM needle, and digital readout.
-   * Logs 10Hz telemetry (`timestamp, x, y, z, speed_kmh, target_speed_kmh, speed_gap_kmh, throttle, brake, steering, Distance_km, environment_zone` + zone flags).
-   * Auto-detects the `20.0 km` finish line, restores gauges, sounds a completion alert, and saves `participant_<ID>_data.csv` and `participant_<ID>_meta.json` into `user_study/results/`.
+   * Keeps gauges **ON** during `Pre-Test` (`0.00 – 0.77 km`), then sends UDP `"HIDE"` (`:64257`) right upon entering `Urban Expressway` (`0.77 km`) to silently hide the speedometer needle, RPM needle, and digital readout (recording `gauges_visible` per sample and `pre_test_exit_speed_kmh` in metadata).
+   * Logs 10Hz telemetry (`timestamp, x, y, z, speed_kmh, target_speed_kmh, speed_gap_kmh, throttle, brake, steering, Distance_km, environment_zone, gauges_visible` + zone flags).
+   * Auto-detects the `20.0 km` finish line, restores gauges, sounds a completion alert, and saves `participant_<ID>_<condition>_data.csv` and `participant_<ID>_<condition>_meta.json` into `user_study/results/`.
 
 ### Step 3: Analyzing Participant Data
 ```powershell
@@ -127,11 +129,15 @@ cd user_study
 # Automatically analyzes all participant files in results/ (generates both individual and averaged 5-plot suites):
 python analyze_participant.py
 
+# Filter by experimental condition (e.g., analyze Baseline vs. AR cohorts separately):
+python analyze_participant.py --condition baseline
+python analyze_participant.py --condition ar
+
 # Or analyze a single specific participant file:
-python analyze_participant.py -f results/participant_p01_data.csv
+python analyze_participant.py -f results/participant_P01_baseline_data.csv
 ```
 The analysis pipeline outputs:
-* **Terminal Summary Tables:** Individual and cohort-averaged tables showing Mean speed, Target speed, Speed Gap ($v_{\mathrm{actual}} - v_{\mathrm{target}}$), RMSE, Mean Absolute Steering Angle ($|\text{Steer}|$), Braking Frequency (`% Brk`), % under-speeding, % over-speeding, and dominant bias per zone.
+* **Terminal Summary Tables & Correlations:** Individual and cohort-averaged tables showing per-zone metrics plus an **`OVERALL (Blind)`** aggregate row excluding `Pre-Test`, followed by **Road Slope (`°`) vs. Speed Gap** (Pearson $r$, Spearman $\rho$, and Uphill/Flat/Downhill means from `elevation_profile.csv`) and **|Steering| (`°`) vs. Speed Gap** (Straight vs. Curved means).
 * **Individual Participant Figures (`user_study/analysis_outputs/individual/`):**
   1. `individual_<ID>_longitudinal_speed_profile.png` — 20.0 km speed trajectory vs. target speed with zone shading.
   2. `individual_<ID>_longitudinal_throttle_profile.png` — 20.0 km driver throttle input (0–100%) with zone shading.

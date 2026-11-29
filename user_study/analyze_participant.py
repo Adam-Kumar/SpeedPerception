@@ -30,6 +30,7 @@ import numpy as np
 import pandas as pd
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
+from scipy.stats import pearsonr, spearmanr
 
 # Master color palette consistent with route annotation
 ZONE_COLORS = {
@@ -119,7 +120,108 @@ def compute_zone_metrics(df: pd.DataFrame, participant_id: str = "Unknown") -> p
         summary_df['zone_order'] = summary_df['zone'].apply(lambda z: ZONE_ORDER.index(z) if z in ZONE_ORDER else 99)
         summary_df = summary_df.sort_values('zone_order').drop(columns=['zone_order']).reset_index(drop=True)
 
+        # Append aggregate OVERALL (Blind) row excluding Pre-Test
+        blind_df = df[df['environment_zone'] != 'Pre-Test']
+        if not blind_df.empty:
+            b_speed = np.asarray(blind_df['speed_kmh'], dtype=float)
+            b_target = np.asarray(blind_df['target_speed_kmh'], dtype=float)
+            b_gap = np.asarray(blind_df['speed_gap_kmh'], dtype=float)
+            b_steer = np.asarray(blind_df['steering'], dtype=float) if 'steering' in blind_df.columns else np.zeros_like(b_speed)
+            b_brake = np.asarray(blind_df['brake'], dtype=float) if 'brake' in blind_df.columns else np.zeros_like(b_speed)
+
+            b_mean_gap = float(np.mean(b_gap))
+            b_bias = "Under-Speeding" if b_mean_gap < -5.0 else ("Over-Speeding" if b_mean_gap > 5.0 else "Calibrated (On-Target)")
+            overall_row = pd.DataFrame([{
+                'participant_id': participant_id,
+                'zone': 'OVERALL (Blind)',
+                'samples': len(blind_df),
+                'actual_speed_mean': float(np.mean(b_speed)),
+                'target_speed_mean': float(np.mean(b_target)),
+                'speed_gap_mean': b_mean_gap,
+                'speed_gap_std': float(np.std(b_gap)),
+                'rmse_kmh': float(np.sqrt(np.mean(b_gap**2))),
+                'mean_abs_steering_deg': float(np.mean(np.abs(b_steer))),
+                'pct_braking': float(np.mean(b_brake > 0.05) * 100.0),
+                'pct_underspeed_5kmh': float(np.mean(b_gap < -5.0) * 100.0),
+                'pct_ontarget_5kmh': float(np.mean(np.abs(b_gap) <= 5.0) * 100.0),
+                'pct_overspeed_5kmh': float(np.mean(b_gap > 5.0) * 100.0),
+                'dominant_bias': b_bias
+            }])
+            summary_df = pd.concat([summary_df, overall_row], ignore_index=True)
+
     return summary_df
+
+
+def load_elevation_lookup() -> tuple | None:
+    """Auto-loads route_mapping/elevation_profile.csv for Slope vs. Speed Gap correlation."""
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = [
+        os.path.join(script_dir, '..', 'route_mapping', 'elevation_profile.csv'),
+        os.path.join('route_mapping', 'elevation_profile.csv'),
+        'elevation_profile.csv'
+    ]
+    for path in candidates:
+        if os.path.exists(path):
+            edf = pd.read_csv(path).sort_values('Distance_km')
+            if 'Distance_km' in edf.columns and 'Slope_deg' in edf.columns:
+                return (
+                    np.asarray(edf['Distance_km'], dtype=float),
+                    np.asarray(edf['Slope_deg'], dtype=float)
+                )
+    return None
+
+
+def print_correlation_summary(df: pd.DataFrame, elev_lookup: tuple | None):
+    """Computes and prints Slope (°) and |Steering| (°) correlations with Speed Gap on blind-driving samples."""
+    blind_df = df[df['environment_zone'] != 'Pre-Test']
+    if len(blind_df) < 10:
+        return
+
+    gap = np.asarray(blind_df['speed_gap_kmh'], dtype=float)
+    dist = np.asarray(blind_df['Distance_km'], dtype=float)
+    steer_abs = np.abs(np.asarray(blind_df['steering'], dtype=float)) if 'steering' in blind_df.columns else None
+
+    print("  [Perceptual Correlations — Blind Driving Only (0.77–20.0 km, excluding Pre-Test)]")
+
+    # 1. Road Slope (°) vs. Speed Gap (km/h)
+    if elev_lookup is not None and np.std(gap) > 1e-6:
+        e_dist, e_slope = elev_lookup
+        slopes = np.interp(dist, e_dist, e_slope)
+        if np.std(slopes) > 1e-6:
+            r_p, p_p = pearsonr(slopes, gap)
+            r_s, p_s = spearmanr(slopes, gap)
+            up_mask = slopes > 0.5
+            fl_mask = np.abs(slopes) <= 0.5
+            dn_mask = slopes < -0.5
+            up_gap = f"{np.mean(gap[up_mask]):+.1f}" if np.any(up_mask) else "N/A"
+            fl_gap = f"{np.mean(gap[fl_mask]):+.1f}" if np.any(fl_mask) else "N/A"
+            dn_gap = f"{np.mean(gap[dn_mask]):+.1f}" if np.any(dn_mask) else "N/A"
+            print(
+                f"    • Road Slope (°) vs. Speed Gap:   Pearson r = {r_p:+.3f} (p={p_p:.2e}) | "
+                f"Spearman ρ = {r_s:+.3f} (p={p_s:.2e})"
+            )
+            print(
+                f"      Mean Speed Gap by Grade:        Uphill (>+0.5°): {up_gap} km/h | "
+                f"Flat (±0.5°): {fl_gap} km/h | Downhill (<-0.5°): {dn_gap} km/h"
+            )
+
+    # 2. |Steering Angle| (°) vs. Speed Gap (km/h)
+    if steer_abs is not None and np.std(steer_abs) > 1e-6 and np.std(gap) > 1e-6:
+        r_p, p_p = pearsonr(steer_abs, gap)
+        r_s, p_s = spearmanr(steer_abs, gap)
+        str_mask = steer_abs < 3.0
+        crv_mask = steer_abs >= 3.0
+        str_gap = f"{np.mean(gap[str_mask]):+.1f}" if np.any(str_mask) else "N/A"
+        crv_gap = f"{np.mean(gap[crv_mask]):+.1f}" if np.any(crv_mask) else "N/A"
+        print(
+            f"    • |Steering| (°) vs. Speed Gap:   Pearson r = {r_p:+.3f} (p={p_p:.2e}) | "
+            f"Spearman ρ = {r_s:+.3f} (p={p_s:.2e})"
+        )
+        print(
+            f"      Mean Speed Gap by Curvature:    Straight (<3°): {str_gap} km/h | "
+            f"Curved (≥3°): {crv_gap} km/h"
+        )
+    print()
 
 
 def build_spatially_averaged_dataframe(all_dfs: list) -> pd.DataFrame:
@@ -200,6 +302,8 @@ def print_summary_table(summary_df: pd.DataFrame):
     print(divider)
 
     for _, row in summary_df.iterrows():
+        if row['zone'] == 'OVERALL (Blind)':
+            print(divider)
         gap_str = f"{row['speed_gap_mean']:+5.1f} +/- {row['speed_gap_std']:3.1f}"
         print(
             f"{row['zone']:<18} | {row['samples']:<7} | {row['actual_speed_mean']:<7.1f} | "
@@ -516,6 +620,10 @@ def run_analysis_pipeline(
     for f in input_files:
         print(f"  - {f}")
 
+    elev_lookup = load_elevation_lookup()
+    if elev_lookup is not None:
+        print("[Pipeline] Loaded elevation & slope lookup table for correlation analysis.")
+
     all_dfs = []
     for filepath in sorted(input_files):
         filename = os.path.basename(filepath)
@@ -524,12 +632,13 @@ def run_analysis_pipeline(
         df['participant_id'] = pid
         all_dfs.append(df)
 
-        # Print individual summary table
+        # Print individual summary table & correlations
         indiv_summary = compute_zone_metrics(df, participant_id=pid)
         print("\n" + "=" * 80)
         print(f"  INDIVIDUAL PARTICIPANT SUMMARY: {pid}")
         print("=" * 80)
         print_summary_table(indiv_summary)
+        print_correlation_summary(df, elev_lookup)
 
         # Render 5 individual plots
         print(f"[Pipeline] Rendering individual plots for Participant '{pid}'...")
@@ -549,6 +658,7 @@ def run_analysis_pipeline(
     print(f"  AVERAGED COHORT METRICS SUMMARY (N = {len(all_dfs)} Participants)")
     print("=" * 80)
     print_summary_table(combined_summary)
+    print_correlation_summary(combined_df, elev_lookup)
 
     print(f"[Pipeline] Computing spatially-aligned average across {len(all_dfs)} participant(s)...")
     averaged_longitudinal_df = build_spatially_averaged_dataframe(all_dfs)
@@ -599,6 +709,12 @@ def main():
         default=None,
         help="Base directory to store 'individual/' and 'averaged/' visualization subfolders (default: user_study/analysis_outputs)"
     )
+    parser.add_argument(
+        '-c', '--condition',
+        type=str,
+        default=None,
+        help="Optional condition filter (e.g., 'baseline' or 'ar') to analyze only matching participant_*_<condition>_data.csv files"
+    )
 
     args = parser.parse_args()
 
@@ -619,11 +735,12 @@ def main():
             sys.exit(1)
         files = [args.file]
     else:
-        files = glob.glob(os.path.join(search_dir, "participant_*_data.csv"))
+        pattern = f"participant_*_{args.condition.strip().lower()}_data.csv" if args.condition else "participant_*_data.csv"
+        files = glob.glob(os.path.join(search_dir, pattern))
         if not files:
-            files = glob.glob(os.path.join(script_dir, "participant_*_data.csv"))
+            files = glob.glob(os.path.join(script_dir, pattern))
         if not files:
-            files = glob.glob(os.path.join(os.getcwd(), "participant_*_data.csv"))
+            files = glob.glob(os.path.join(os.getcwd(), pattern))
         files = [f for f in files if not f.endswith('_summary.csv')]
 
     run_analysis_pipeline(

@@ -98,11 +98,11 @@ Research/
 ### B. Elevation & Slope Lookup Table: `route_mapping/elevation_profile.csv` (4,000 rows, uniform 5 m grid)
 * `Distance_km`, `X`, `Y`, `Elevation_raw_m`, `Elevation_m` (100 m Savitzky-Golay smoothed), `Relative_Elevation_m`, `Slope_deg` (`+` uphill / `-` downhill), `Grade_pct`, `Slope_Class` (`Uphill` / `Flat` / `Downhill`), `environment_zone`
 
-### C. Participant Telemetry Log: `user_study/results/participant_<ID>_data.csv`
+### C. Participant Telemetry Log: `user_study/results/participant_<ID>_<condition>_data.csv`
 1. `timestamp`, `x`, `y`, `z`
 2. `speed_kmh` ($\sqrt{v_x^2 + v_y^2 + v_z^2} \times 3.6$), `target_speed_kmh`, `speed_gap_kmh`
 3. `throttle` (0.0–1.0), `brake` (0.0–1.0), `steering` (degrees)
-4. `Distance_km`, `environment_zone`, and 6 one-hot binary zone flags
+4. `Distance_km`, `environment_zone`, `gauges_visible` (`1` during Pre-Test, `0` during blind driving), and 6 one-hot binary zone flags
 
 ---
 
@@ -116,8 +116,9 @@ Research/
 - [x] **Standardized Vehicle & Automatic Pre-Test Gauge Shutoff (`vehicles/bastion/` + `user_study/user_study.py`):**
   - Standardized study vehicle: **Bruckell Bastion** (`bastion`), synced via `install_beamng_mods.py`.
   - `studyGaugeToggle.lua` defaults to gauges **ON** on spawn, supports manual **`G`** key toggle at any time, and listens on UDP `127.0.0.1:64257` for silent `"SHOW"` / `"HIDE"` commands.
-  - `user_study.py` keeps gauges **ON** during `Pre-Test` (`0.00 – 0.77 km`) to anchor every participant at `80.0 km/h`, automatically sends `"HIDE"` upon exiting `Pre-Test` (`is_pre_test == 0` and `Distance_km >= 0.50`), and restores gauges (`"SHOW"`) at the `20.0 km` finish line (`--no-auto-hide` flag available for manual control).
+  - `user_study.py` supports `--condition` (`baseline`/`ar`), overwrite protection (`--overwrite` or auto-rename), logs `gauges_visible` per sample plus `pre_test_exit_speed_kmh` in metadata, keeps gauges **ON** during `Pre-Test` (`0.00 – 0.77 km`), automatically sends `"HIDE"` upon exiting `Pre-Test` (`is_pre_test == 0` and `Distance_km >= 0.50`), and restores gauges (`"SHOW"`) at the `20.0 km` finish line (`--no-auto-hide` flag available for manual control).
 - [x] **Multi-Participant & Individual 5-Plot Analysis Pipeline (`user_study/analyze_participant.py`):**
+  - Supports `--condition` filtering (`baseline` / `ar`), prints an **`OVERALL (Blind)`** aggregate row excluding `Pre-Test`, and automatically computes **Road Slope (`°`) vs. Speed Gap** (from `elevation_profile.csv`) and **|Steering| (`°`) vs. Speed Gap** Pearson/Spearman correlations and grade/curvature breakdowns.
   - Generates 5 figures per individual participant (`analysis_outputs/individual/`) and 5 spatially-averaged cohort figures (`analysis_outputs/averaged/`):
     1. `longitudinal_speed_profile.png`
     2. `longitudinal_throttle_profile.png`

@@ -174,6 +174,7 @@ def send_gauge_command(cmd: str, host: str = '127.0.0.1', port: int = 64257, rep
 
 def run_study(
     participant_id: str,
+    condition: str = "baseline",
     target_speed_kmh: float = 80.0,
     target_profile: dict | None = None,
     output_dir: str | None = None,
@@ -184,12 +185,15 @@ def run_study(
     monitor_index: int = 2,
     finish_dist_threshold_km: float = 19.995,
     countdown_sec: int = 5,
-    auto_hide_gauges: bool = True
+    auto_hide_gauges: bool = True,
+    overwrite: bool = False
 ):
     """
     Executes the participant testing session:
     - Connects to BeamNG via native 10Hz UDP telemetry stream
     - 10Hz telemetry capture & KDTree spatial matching
+    - Automatic Pre-Test gauge shutoff at ~0.77 km (when enabled)
+    - Overwrite protection & condition tagging ('baseline' / 'ar')
     - Auto-stop on 20.00 km finish
     - Clean exit and data export to user_study/results/
     """
@@ -199,9 +203,32 @@ def run_study(
         output_dir = os.path.join(script_dir, 'results')
 
     os.makedirs(output_dir, exist_ok=True)
-    out_csv = os.path.join(output_dir, f"participant_{participant_id}_data.csv")
-    out_meta = os.path.join(output_dir, f"participant_{participant_id}_meta.json")
-    out_video = os.path.join(output_dir, f"participant_{participant_id}_video.mp4")
+    cond_clean = condition.strip().lower().replace(" ", "_") if condition else ""
+    base_tag = f"participant_{participant_id}_{cond_clean}" if cond_clean else f"participant_{participant_id}"
+
+    out_csv = os.path.join(output_dir, f"{base_tag}_data.csv")
+    out_meta = os.path.join(output_dir, f"{base_tag}_meta.json")
+    out_video = os.path.join(output_dir, f"{base_tag}_video.mp4")
+
+    # Overwrite protection so existing participant recordings are never silently destroyed
+    if os.path.exists(out_csv) and not overwrite:
+        print(f"\n[Warning] Output file already exists: {out_csv}")
+        try:
+            choice = input("Overwrite existing file? [y]es / [r]ename with timestamp / [N]o (abort): ").strip().lower()
+        except EOFError:
+            choice = 'r'
+        if choice == 'y':
+            print("[Notice] Overwriting existing file as requested.")
+        elif choice == 'r':
+            ts_suffix = time.strftime("%Y%m%d_%H%M%S")
+            base_tag = f"{base_tag}_{ts_suffix}"
+            out_csv = os.path.join(output_dir, f"{base_tag}_data.csv")
+            out_meta = os.path.join(output_dir, f"{base_tag}_meta.json")
+            out_video = os.path.join(output_dir, f"{base_tag}_video.mp4")
+            print(f"[Notice] Saving safely as: {out_csv}")
+        else:
+            print("[Aborted] Existing participant data preserved. Choose a different --participant-id or --condition.")
+            return
 
     # 1. Initialize Route Matcher
     matcher = RouteMatcher(route_csv_path)
@@ -210,7 +237,7 @@ def run_study(
     PACKET_SIZE = struct.calcsize(PACKET_FORMAT)
 
     print("\n" + "="*70)
-    print(f"  PARTICIPANT STUDY SESSION: {participant_id}")
+    print(f"  PARTICIPANT STUDY SESSION: {participant_id}  |  Condition: {cond_clean or 'default'}")
     print(f"  Target Speed: {target_speed_kmh:.1f} km/h (Constant baseline)" if not target_profile else "  Target Speed: Dynamic Zone Profile")
     print(f"  Output CSV: {out_csv}")
     print("="*70 + "\n")
@@ -230,6 +257,8 @@ def run_study(
     csv_file = None
     points_logged = 0
     max_dist_reached = 0.0
+    auto_hide_triggered_km = None
+    pre_test_exit_speed_kmh = None
 
     try:
         # Prompt experimenter / participant
@@ -284,6 +313,7 @@ def run_study(
             'speed_kmh', 'target_speed_kmh', 'speed_gap_kmh',
             'throttle', 'brake', 'steering',
             'Distance_km', 'environment_zone',
+            'gauges_visible',
             'is_pre_test', 'is_urban_expressway', 'in_tunnel',
             'is_rural_expressway', 'is_bridge', 'is_urban_road'
         ]
@@ -297,6 +327,7 @@ def run_study(
         points_logged = 0
         finish_triggered = False
         gauges_hidden_triggered = False
+        gauges_visible_flag = 1 if auto_hide_gauges else 0
 
         # Drain any stale packets before starting telemetry loop
         sock.settimeout(0.01)
@@ -337,7 +368,13 @@ def run_study(
                 if int(matched.get('is_pre_test', 0)) == 0 and dist_km >= 0.50:
                     send_gauge_command("HIDE", repeats=3)
                     gauges_hidden_triggered = True
-                    print(f"\n[Gauges] Exited Pre-Test at {dist_km:.2f} km ({env_zone}) -> Speedometer & RPM gauges automatically HIDDEN.")
+                    gauges_visible_flag = 0
+                    auto_hide_triggered_km = dist_km
+                    pre_test_exit_speed_kmh = actual_speed_kmh
+                    print(
+                        f"\n[Gauges] Exited Pre-Test at {dist_km:.2f} km ({env_zone}) | "
+                        f"Anchor speed: {actual_speed_kmh:.1f} km/h -> Speedometer & RPM gauges HIDDEN."
+                    )
 
             # Determine Target Speed
             if target_profile and env_zone in target_profile:
@@ -355,6 +392,7 @@ def run_study(
                 actual_speed_kmh, target_v, speed_gap_kmh,
                 throttle_val, brake_val, steering_val,
                 dist_km, env_zone,
+                gauges_visible_flag,
                 int(matched.get('is_pre_test', 0)),
                 int(matched.get('is_urban_expressway', 0)),
                 int(matched.get('in_tunnel', 0)),
@@ -425,9 +463,13 @@ def run_study(
         completed_dist = 20.00 if max_dist_reached >= 19.95 else round(max_dist_reached, 3)
         meta = {
             "participant_id": participant_id,
+            "condition": cond_clean or "default",
             "session_time": time.strftime("%Y-%m-%d %H:%M:%S"),
             "target_speed_kmh": target_speed_kmh,
             "target_profile": target_profile,
+            "auto_hide_gauges": auto_hide_gauges,
+            "auto_hide_triggered_km": auto_hide_triggered_km,
+            "pre_test_exit_speed_kmh": pre_test_exit_speed_kmh,
             "points_logged": points_logged,
             "course_distance_logged_km": completed_dist,
             "data_file": out_csv,
@@ -520,6 +562,17 @@ def main():
         help="Countdown seconds before recording starts"
     )
     parser.add_argument(
+        '-c', '--condition',
+        type=str,
+        default='baseline',
+        help="Experimental condition tag appended to filenames (e.g., 'baseline', 'ar')"
+    )
+    parser.add_argument(
+        '--overwrite',
+        action='store_true',
+        help="Allow overwriting existing output files without confirmation prompt"
+    )
+    parser.add_argument(
         '--no-auto-hide',
         action='store_true',
         help="Disable automatic gauge shutoff at the end of Pre-Test (use manual 'G' key instead)"
@@ -549,6 +602,7 @@ def main():
 
     run_study(
         participant_id=pid,
+        condition=args.condition,
         target_speed_kmh=args.target_speed,
         target_profile=profile,
         output_dir=args.output_dir,
@@ -559,7 +613,8 @@ def main():
         monitor_index=args.monitor,
         finish_dist_threshold_km=args.finish_dist,
         countdown_sec=args.countdown,
-        auto_hide_gauges=not args.no_auto_hide
+        auto_hide_gauges=not args.no_auto_hide,
+        overwrite=args.overwrite
     )
 
 
